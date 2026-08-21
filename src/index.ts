@@ -45,6 +45,9 @@ interface SessionLike {
 const changesBySession = new Map<string, Map<number, Map<string, FileChangeSummary>>>()
 const latestTurnBySession = new Map<string, number>()
 
+/** Debug mirror of the most recent session events (capped). */
+const seenEvents: Array<{ type: string; session: string; name?: string }> = []
+
 function sessionIdOf(session: SessionLike | undefined | null): string {
   return session?.id ?? session?.key ?? 'unknown'
 }
@@ -137,7 +140,17 @@ function upsert(sessionId: string, turn: number, filePath: string, change: FileC
 async function handleToolCall(session: SessionLike | undefined | null, eventType: string, data: Record<string, any>): Promise<void> {
   const toolName = String(data?.name ?? data?.tool ?? '')
   if (!TRACKED_TOOLS.has(toolName)) return
-  const args = (data?.args ?? data?.arguments ?? data?.input ?? {}) as Record<string, any>
+  const rawArgs = data?.arguments ?? data?.args ?? data?.input ?? {}
+  let args: Record<string, any>
+  if (typeof rawArgs === 'string') {
+    try {
+      args = JSON.parse(rawArgs) as Record<string, any>
+    } catch {
+      return
+    }
+  } else {
+    args = rawArgs as Record<string, any>
+  }
   const rawPath = args?.file_path ?? args?.path ?? args?.file ?? ''
   if (typeof rawPath !== 'string' || rawPath === '') return
 
@@ -181,6 +194,8 @@ export function apply(ctx: Context): void {
   ctx.on('session/event' as any, (session: any, event: any) => {
     const data = event?.data ?? {}
     const sessionId = sessionIdOf(session as SessionLike)
+    seenEvents.push({ type: String(event?.type ?? ''), session: sessionId, name: data?.name !== undefined ? String(data.name) : undefined })
+    if (seenEvents.length > 30) seenEvents.shift()
     trackLatestTurn(sessionId, data)
     if (event?.type === 'tool/call') {
       void handleToolCall(session as SessionLike, String(event?.type ?? ''), data)
@@ -206,7 +221,12 @@ export function apply(ctx: Context): void {
         }
         if (url.pathname === '/api/dsh-diff-review/session') {
           const sessionId = url.searchParams.get('session') ?? ''
-          json(res, 200, { ok: true, turns: listForSession(sessionId) })
+          json(res, 200, {
+            ok: true,
+            turns: listForSession(sessionId),
+            seen: seenEvents,
+            latestTurns: Object.fromEntries(latestTurnBySession),
+          })
           return
         }
         json(res, 404, { ok: false, error: 'not-found' })
