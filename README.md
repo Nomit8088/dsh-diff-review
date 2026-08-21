@@ -30,6 +30,31 @@ Host 侧监听 `session/event` 追加流，跟踪 `edit` / `write` / `str_replac
 
 不依赖 git：无 git 仓库的工作区也能看到 agent 的文件改动轨迹。
 
+## 安装（npm 形式）
+
+本仓库支持直接作为 npm git 依赖安装——`prepare` 脚本会在安装时自动构建 `lib/`（无需 DSH 源码 checkout，需要 Node.js 与 npm）：
+
+```json
+{
+  "dependencies": {
+    "@dsh-external/dsh-diff-review": "git+https://github.com/Nomit8088/dsh-diff-review.git"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@dsh-external/dsh-diff-review"]
+    }
+  }
+}
+```
+
+> 国内网络可加前缀：`git+https://gh-proxy.com/https://github.com/Nomit8088/dsh-diff-review.git`
+
+也可以发布到 npm registry 后直接装：
+
+```sh
+npm install @dsh-external/dsh-diff-review
+```
+
 ## 结构
 
 ```
@@ -38,7 +63,8 @@ src/client/index.ts             browser half：turnTail 槽位 + 侧边栏 tab �
 src/client/TurnDiffCard.tsx     对话内每轮改动卡片
 src/client/ReviewSidebarTab.tsx 侧边栏审阅 tab
 src/client/types.ts             wire 类型与 API 访问
-scripts/build.sh                自包含构建
+scripts/build.mjs               自包含构建（npm install / prepare 触发）
+scripts/build.sh                bash 包装（兼容 dev_build_plugin 工具链）
 cordis.patch.yml                bundle 层插入插件行
 ```
 
@@ -49,25 +75,10 @@ npm run build          # tsc host + tsdown client → lib/
 npm run typecheck      # host 类型检查
 ```
 
-## 注入
+## 注入本地 DSH
 
 ```bash
-dev_inject_plugin /path/to/dsh_diff_review
-```
-
-或加入 profile：
-
-```json
-{
-  "dependencies": {
-    "@dsh-external/dsh-diff-review": "link:/path/to/dsh_diff_review"
-  },
-  "dsh": {
-    "profile": {
-      "bundles": ["@dsh-external/dsh-diff-review"]
-    }
-  }
-}
+dev_install_package /path/to/dsh_diff_review
 ```
 
 ## License

@@ -2,7 +2,6 @@
   "name": "@dsh-external/dsh-diff-review",
   "version": "0.0.1",
   "description": "Codex-style file-change review: per-turn file diff summary in conversation plus a review tab in the existing sidebar.",
-  "private": true,
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -22,6 +21,13 @@
     "cordis.patch.yml",
     "README.md"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nomit8088/dsh-diff-review.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "BSD-3-Clause",
   "dsh": {
     "bundle": {
@@ -38,7 +44,8 @@
     }
   },
   "scripts": {
-    "build": "bash scripts/build.sh",
+    "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:client": "tsdown -c tsdown.config.ts"
   },
