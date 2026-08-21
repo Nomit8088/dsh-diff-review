@@ -37,7 +37,12 @@ export function apply(ctx: ClientContext): void {
     })
   }
 
-  const turnTailFace: TurnTailFace = { openDiff }
+  const openReview = (): void => {
+    if (betterSidebar === undefined) return
+    betterSidebar.openTab({ type: '@dsh-external/dsh-diff-review:review' })
+  }
+
+  const turnTailFace: TurnTailFace = { openDiff, openReview }
 
   ctx.slots.register({
     name: 'conversation.chat.turnTail',
