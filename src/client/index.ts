@@ -22,9 +22,11 @@ import { TurnDiffCard, type TurnTailFace } from './TurnDiffCard.tsx'
 export const inject = ['slots']
 
 export function apply(ctx: ClientContext): void {
-  // Optional service read: `ctx.betterSidebar` only exists when the
-  // dsh-better-sidebar client plugin is mounted and enabled.
-  const betterSidebar = (ctx as ClientContext & { betterSidebar?: { openTab(seed: unknown, scope?: unknown): void; registerTab(descriptor: unknown): () => void } }).betterSidebar
+  // Optional service read via ctx.get: Cordis forbids property access for
+  // services that are not declared in `inject` (it throws at runtime).
+  const betterSidebar = ctx.get('betterSidebar') as
+    | { openTab(seed: unknown, scope?: unknown): void; registerTab(descriptor: unknown): () => void }
+    | undefined
 
   const openDiff = (path: string): void => {
     if (betterSidebar === undefined) return
