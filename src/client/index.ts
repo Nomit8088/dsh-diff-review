@@ -44,12 +44,37 @@ export function apply(ctx: ClientContext): void {
 
   const turnTailFace: TurnTailFace = { openDiff, openReview }
 
-  ctx.slots.register({
-    name: 'conversation.chat.turnTail',
-    select: (owner: { turn?: number }) => (typeof owner.turn === 'number' ? { turn: owner.turn } : null),
-    priority: 0,
-    inject: () => turnTailFace,
-  }, TurnDiffCard)
+  // Diagnostic probe: reports whether the turnTail registration succeeded.
+  let registerError = ''
+  try {
+    ctx.slots.register({
+      name: 'conversation.chat.turnTail',
+      select: (owner: { turn?: number | { turn: number } }) => {
+        // The turnTail owner passes a TurnLocation object for `turn`;
+        // the numeric turn number lives on `turn.turn`.
+        const turnNumber = typeof owner?.turn === 'number'
+          ? owner.turn
+          : typeof owner?.turn === 'object' && owner.turn !== null && typeof owner.turn.turn === 'number'
+            ? owner.turn.turn
+            : undefined
+        try {
+          void fetch(`/api/dsh-diff-review/client-hello?step=select-called&turn=${encodeURIComponent(String(turnNumber))}`, { keepalive: true })
+        } catch {
+          // ignore
+        }
+        return typeof turnNumber === 'number' ? { turn: turnNumber } : null
+      },
+      priority: 0,
+      inject: () => turnTailFace,
+    }, TurnDiffCard)
+  } catch (error) {
+    registerError = String(error)
+  }
+  try {
+    void fetch(`/api/dsh-diff-review/client-hello?step=after-register&error=${encodeURIComponent(registerError)}`, { keepalive: true })
+  } catch {
+    // Never let the probe break the plugin.
+  }
 
   if (betterSidebar !== undefined) {
     betterSidebar.registerTab({

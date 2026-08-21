@@ -1,6 +1,6 @@
 # @dsh-external/dsh-diff-review
 
-Codex 风格的文件改动审阅插件。
+Codex 风格的文件改动审阅插件（turn debug check）。
 
 ## 功能
 

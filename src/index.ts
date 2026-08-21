@@ -50,6 +50,12 @@ const latestTurnBySession = new Map<string, number>()
 /** Debug mirror of the most recent session events (capped). */
 const seenEvents: Array<{ type: string; session: string; name?: string }> = []
 
+/** Debug mirror of the most recent /turn API requests (capped). */
+const turnRequests: Array<{ session: string; turn: number; time: number }> = []
+
+/** Debug mirror of client apply probes (capped). */
+const clientHellos: Array<{ time: number; step: string; error: string; turn?: string }> = []
+
 /** Persisted change log, keyed by session id. Survives plugin reloads. */
 const STORAGE_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'diff-review', 'sessions')
 
@@ -259,9 +265,22 @@ export function apply(ctx: Context): void {
           json(res, 405, { ok: false, error: 'method-not-allowed' })
           return
         }
+        if (url.pathname === '/api/dsh-diff-review/client-hello') {
+          clientHellos.push({
+            time: Date.now(),
+            step: url.searchParams.get('step') ?? 'unknown',
+            error: url.searchParams.get('error') ?? '',
+            ...(url.searchParams.has('turn') ? { turn: url.searchParams.get('turn') ?? '' } : {}),
+          })
+          if (clientHellos.length > 20) clientHellos.shift()
+          json(res, 200, { ok: true })
+          return
+        }
         if (url.pathname === '/api/dsh-diff-review/turn') {
           const sessionId = url.searchParams.get('session') ?? ''
           const turn = Number(url.searchParams.get('turn') ?? '0')
+          turnRequests.push({ session: sessionId, turn, time: Date.now() })
+          if (turnRequests.length > 50) turnRequests.shift()
           json(res, 200, { ok: true, files: listForTurn(sessionId, turn) })
           return
         }
@@ -272,6 +291,8 @@ export function apply(ctx: Context): void {
             turns: listForSession(sessionId),
             seen: seenEvents,
             latestTurns: Object.fromEntries(latestTurnBySession),
+            turnRequests,
+            clientHellos,
           })
           return
         }
