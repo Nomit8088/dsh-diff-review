@@ -16,7 +16,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { createTwoFilesPatch } from 'diff'
 import { readFile } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 
 export const name = '@dsh-external/dsh-diff-review'
 export const inject: readonly string[] = []
@@ -47,6 +49,46 @@ const latestTurnBySession = new Map<string, number>()
 
 /** Debug mirror of the most recent session events (capped). */
 const seenEvents: Array<{ type: string; session: string; name?: string }> = []
+
+/** Persisted change log, keyed by session id. Survives plugin reloads. */
+const STORAGE_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'diff-review', 'sessions')
+
+function storagePath(sessionId: string): string {
+  return join(STORAGE_DIR, `${sessionId}.json`)
+}
+
+function persistSession(sessionId: string): void {
+  const turns = changesBySession.get(sessionId)
+  if (turns === undefined) return
+  const payload: TurnChangeSummary[] = [...turns.entries()]
+    .map(([turn, files]) => ({ turn, files: [...files.values()] }))
+    .sort((a, b) => b.turn - a.turn)
+  try {
+    mkdirSync(STORAGE_DIR, { recursive: true })
+    writeFileSync(storagePath(sessionId), JSON.stringify(payload))
+  } catch {
+    // Persistence is best-effort: the live in-memory trail still works.
+  }
+}
+
+function loadSessionFromDisk(sessionId: string): void {
+  if (changesBySession.has(sessionId)) return
+  try {
+    const raw = readFileSync(storagePath(sessionId), 'utf8')
+    const turns = JSON.parse(raw) as TurnChangeSummary[]
+    const map = new Map<number, Map<string, FileChangeSummary>>()
+    for (const turn of turns) {
+      const files = new Map<string, FileChangeSummary>()
+      for (const file of turn.files) files.set(file.path, file)
+      map.set(turn.turn, files)
+    }
+    changesBySession.set(sessionId, map)
+    const maxTurn = [...map.keys()].sort((a, b) => b - a)[0]
+    if (maxTurn !== undefined) latestTurnBySession.set(sessionId, maxTurn)
+  } catch {
+    // No persisted trail yet; keep the in-memory map absent.
+  }
+}
 
 function sessionIdOf(session: SessionLike | undefined | null): string {
   return session?.id ?? session?.key ?? 'unknown'
@@ -124,6 +166,7 @@ function computeAfter(toolName: string, args: Record<string, any>, before: strin
 }
 
 function upsert(sessionId: string, turn: number, filePath: string, change: FileChangeSummary): void {
+  loadSessionFromDisk(sessionId)
   let turns = changesBySession.get(sessionId)
   if (turns === undefined) {
     turns = new Map()
@@ -135,6 +178,7 @@ function upsert(sessionId: string, turn: number, filePath: string, change: FileC
     turns.set(turn, files)
   }
   files.set(filePath, change)
+  persistSession(sessionId)
 }
 
 async function handleToolCall(session: SessionLike | undefined | null, eventType: string, data: Record<string, any>): Promise<void> {
@@ -174,10 +218,12 @@ async function handleToolCall(session: SessionLike | undefined | null, eventType
 }
 
 function listForTurn(sessionId: string, turn: number): FileChangeSummary[] {
+  loadSessionFromDisk(sessionId)
   return [...(changesBySession.get(sessionId)?.get(turn)?.values() ?? [])]
 }
 
 function listForSession(sessionId: string): TurnChangeSummary[] {
+  loadSessionFromDisk(sessionId)
   const turns = changesBySession.get(sessionId)
   if (turns === undefined) return []
   return [...turns.entries()]
