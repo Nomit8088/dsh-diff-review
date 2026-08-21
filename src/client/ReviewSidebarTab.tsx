@@ -1,17 +1,63 @@
 /**
  * ReviewSidebarTab — the dsh-better-sidebar "审阅" tab.
  *
- * Lists every turn that touched files in the current session; clicking a file
- * opens the sidebar's built-in diff tab for that worktree path.
+ * Lists every turn that touched files in the current session. Clicking a file
+ * expands the diff computed by the host (self-contained, git-free — works for
+ * files outside the session repository and for untracked files too).
  */
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
 import type { TabComponentProps } from 'dsh-better-sidebar'
 import { fetchSession, shortPath, type TurnChangeSummary } from './types.ts'
 
-export function ReviewSidebarTab({ ctx, scope, visible }: TabComponentProps): ReactElement {
+function stripPatchHeader(diff: string): string {
+  return diff.replace(/^={3,}\n/, '')
+}
+
+/** Codex-style colored unified-diff viewer: green added lines, red removed lines. */
+function DiffView({ diff }: { diff: string }): ReactElement {
+  const lines = stripPatchHeader(diff).split('\n')
+  return (
+    <div style={diffBoxStyle}>
+      {lines.map((line, index) => {
+        let lineStyle = diffLineStyle
+        if (line.startsWith('+') && !line.startsWith('+++')) lineStyle = diffAddLineStyle
+        else if (line.startsWith('-') && !line.startsWith('---')) lineStyle = diffDelLineStyle
+        else if (line.startsWith('@@')) lineStyle = diffHunkLineStyle
+        return (
+          <div key={index} style={lineStyle}>
+            {line === '' ? '\u00a0' : line}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Pending file key (`turn:path`) to auto-expand once the review tab is mounted/visible. */
+let pendingReviewFile: string | null = null
+
+/** Unique expansion key for one file row across turns (same path may appear in several turns). */
+function fileKeyOf(turn: number, path: string): string {
+  return `${turn}:${path}`
+}
+
+/**
+ * Ask the review tab (wherever mounted) to expand a specific file's diff.
+ * Called by the conversation card before opening the sidebar review tab.
+ * The key is `turn:path` so same-named files in different turns stay distinct.
+ */
+export function requestReviewFile(key: string): void {
+  pendingReviewFile = key
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('dsh-diff-review:open-file', { detail: key }))
+  }
+}
+
+export function ReviewSidebarTab({ scope, visible }: TabComponentProps): ReactElement {
   const sessionId = scope.sessionId
   const [turns, setTurns] = useState<TurnChangeSummary[]>([])
   const [loading, setLoading] = useState(true)
+  const [openFile, setOpenFile] = useState<string | null>(null)
 
   useEffect(() => {
     if (!visible) return undefined
@@ -19,7 +65,8 @@ export function ReviewSidebarTab({ ctx, scope, visible }: TabComponentProps): Re
     const load = async (): Promise<void> => {
       const next = await fetchSession(sessionId)
       if (alive) {
-        setTurns(next)
+        // Review view reads top-to-bottom: oldest turn first.
+        setTurns([...next].sort((a, b) => a.turn - b.turn))
         setLoading(false)
       }
     }
@@ -31,12 +78,26 @@ export function ReviewSidebarTab({ ctx, scope, visible }: TabComponentProps): Re
     }
   }, [visible, sessionId])
 
-  const openDiff = (path: string): void => {
-    ctx.betterSidebar.openTab({
-      type: 'diff',
-      title: shortPath(path),
-      diff: { kind: 'worktree', path, staged: false },
-    }, scope)
+  // Live request from the conversation card: expand this file's diff.
+  useEffect(() => {
+    const onOpen = (event: Event): void => {
+      const key = (event as CustomEvent<string>).detail
+      if (typeof key === 'string' && key !== '') setOpenFile(key)
+    }
+    window.addEventListener('dsh-diff-review:open-file', onOpen)
+    return () => window.removeEventListener('dsh-diff-review:open-file', onOpen)
+  }, [])
+
+  // If a file was requested before this tab mounted, honor it once visible.
+  useEffect(() => {
+    if (visible && pendingReviewFile !== null) {
+      setOpenFile(pendingReviewFile)
+      pendingReviewFile = null
+    }
+  }, [visible])
+
+  const toggle = (key: string): void => {
+    setOpenFile((current) => (current === key ? null : key))
   }
 
   if (loading) {
@@ -57,15 +118,24 @@ export function ReviewSidebarTab({ ctx, scope, visible }: TabComponentProps): Re
         <span style={titleStyle}>文件改动审阅</span>
         <span style={summaryStyle}>{totalFiles} 文件 · +{totalPlus} −{totalMinus}</span>
       </div>
-      {turns.map(turn => (
+      {turns.map((turn) => (
         <section key={turn.turn} style={turnStyle}>
           <header style={turnHeaderStyle}>第 {turn.turn} 轮 · {turn.files.length} 个文件</header>
-          {turn.files.map(file => (
-            <button key={file.path} type="button" style={fileRowStyle} title={file.path} onClick={() => openDiff(file.path)}>
-              <span style={filePathStyle}>{file.path}</span>
-              <span style={fileStatStyle}>+{file.plus} −{file.minus}</span>
-            </button>
-          ))}
+          {turn.files.map((file) => {
+            const openKey = fileKeyOf(turn.turn, file.path)
+            return (
+              <div key={openKey} style={fileBlockStyle}>
+                <button type="button" style={fileRowStyle} title={file.path} onClick={() => toggle(openKey)}>
+                  <span style={filePathStyle}>{file.path}</span>
+                  <span style={fileStatStyle}>
+                    <span style={plusStyle}>+{file.plus}</span>{' '}
+                    <span style={minusStyle}>−{file.minus}</span>
+                  </span>
+                </button>
+                {openFile === openKey && <DiffView diff={file.diff} />}
+              </div>
+            )
+          })}
         </section>
       ))}
     </div>
@@ -114,6 +184,12 @@ const turnHeaderStyle: CSSProperties = {
   fontWeight: 480,
 }
 
+const fileBlockStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 0,
+}
+
 const fileRowStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -140,8 +216,53 @@ const filePathStyle: CSSProperties = {
 const fileStatStyle: CSSProperties = {
   marginLeft: 'auto',
   flex: 'none',
-  color: 'var(--dsw-alias-state-success-primary, #78dda0)',
+  display: 'inline-flex',
+  gap: 6,
   fontVariantNumeric: 'tabular-nums',
+}
+
+const plusStyle: CSSProperties = {
+  color: 'var(--dsw-alias-state-success-primary, #78dda0)',
+}
+
+const minusStyle: CSSProperties = {
+  color: 'var(--dsw-alias-state-error-primary, #ff8592)',
+}
+
+const diffBoxStyle: CSSProperties = {
+  margin: '4px 0 0',
+  borderRadius: 8,
+  border: '1px solid var(--dsw-alias-border-l2, rgba(196, 211, 232, 0.16))',
+  background: 'var(--dsw-alias-bg-layer-2, #101722)',
+  overflowX: 'auto',
+  padding: '6px 0',
+}
+
+const diffLineStyle: CSSProperties = {
+  padding: '0 10px',
+  fontSize: 11,
+  lineHeight: 1.6,
+  whiteSpace: 'pre',
+  color: 'var(--dsw-alias-label-secondary, #9daabd)',
+  fontFamily: 'inherit',
+}
+
+const diffAddLineStyle: CSSProperties = {
+  ...diffLineStyle,
+  background: 'rgba(70, 200, 120, 0.16)',
+  color: 'var(--dsw-alias-state-success-primary, #78dda0)',
+}
+
+const diffDelLineStyle: CSSProperties = {
+  ...diffLineStyle,
+  background: 'rgba(255, 100, 110, 0.16)',
+  color: 'var(--dsw-alias-state-error-primary, #ff8592)',
+}
+
+const diffHunkLineStyle: CSSProperties = {
+  ...diffLineStyle,
+  background: 'rgba(142, 197, 255, 0.10)',
+  color: 'var(--dsw-alias-brand-primary, #8ec5ff)',
 }
 
 const emptyStyle: CSSProperties = {

@@ -1,12 +1,11 @@
 /**
  * @dsh-external/dsh-diff-review — browser half.
  *
- * - `conversation.chat.turnTail`: per-turn file-change card after each
- *   completed turn (files, +/− line counts), with click-to-open diff.
- * - `dsh-better-sidebar` review tab: session-wide review list of every
- *   changed file; clicking a file opens the sidebar's built-in diff tab.
- *   The sidebar service is OPTIONAL — the conversation card still works
- *   when `dsh-better-sidebar` is disabled or absent.
+ * - Own conversation node kind `diff-review-tail`: built at every `turn/end`,
+ *   rendered through the keyed `conversation.chat.node` slot as a Codex-style
+ *   file-change card at the tail of the turn that touched files.
+ * - `dsh-better-sidebar` review tab: session-wide review list; clicking a
+ *   file expands the host-computed diff inline (git-free). Optional service.
  */
 import { createElement, type ReactNode } from 'react'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
@@ -15,11 +14,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Pulls in the ctx.betterSidebar Context augmentation.
 import type {} from 'dsh-better-sidebar'
-import { ReviewSidebarTab } from './ReviewSidebarTab.tsx'
-import { TurnDiffCard, type TurnTailFace } from './TurnDiffCard.tsx'
+import { ReviewSidebarTab, requestReviewFile } from './ReviewSidebarTab.tsx'
+import { DiffReviewTailNode } from './DiffReviewTailNode.tsx'
 
 /** Required services for this browser plugin (sidebar is optional). */
 export const inject = ['slots']
+
+const TAIL_KIND = 'diff-review-tail'
 
 export function apply(ctx: ClientContext): void {
   // Optional service read via ctx.get: Cordis forbids property access for
@@ -28,52 +29,70 @@ export function apply(ctx: ClientContext): void {
     | { openTab(seed: unknown, scope?: unknown): void; registerTab(descriptor: unknown): () => void }
     | undefined
 
-  const openDiff = (path: string): void => {
+  const openReview = (fileKey?: string): void => {
     if (betterSidebar === undefined) return
-    betterSidebar.openTab({
-      type: 'diff',
-      title: path.split(/[\\/]/).pop() ?? path,
-      diff: { kind: 'worktree', path, staged: false },
-    })
-  }
-
-  const openReview = (): void => {
-    if (betterSidebar === undefined) return
+    if (fileKey !== undefined) requestReviewFile(fileKey)
     betterSidebar.openTab({ type: '@dsh-external/dsh-diff-review:review' })
   }
 
-  const turnTailFace: TurnTailFace = { openDiff, openReview }
+  const face = { openReview }
 
-  // Diagnostic probe: reports whether the turnTail registration succeeded.
-  let registerError = ''
   try {
     ctx.slots.register({
-      name: 'conversation.chat.turnTail',
-      select: (owner: { turn?: number | { turn: number } }) => {
-        // The turnTail owner passes a TurnLocation object for `turn`;
-        // the numeric turn number lives on `turn.turn`.
-        const turnNumber = typeof owner?.turn === 'number'
-          ? owner.turn
-          : typeof owner?.turn === 'object' && owner.turn !== null && typeof owner.turn.turn === 'number'
-            ? owner.turn.turn
-            : undefined
-        try {
-          void fetch(`/api/dsh-diff-review/client-hello?step=select-called&turn=${encodeURIComponent(String(turnNumber))}`, { keepalive: true })
-        } catch {
-          // ignore
-        }
-        return typeof turnNumber === 'number' ? { turn: turnNumber } : null
-      },
-      priority: 0,
-      inject: () => turnTailFace,
-    }, TurnDiffCard)
+      name: 'conversation.chat.node',
+      key: TAIL_KIND,
+      inject: () => face,
+    }, DiffReviewTailNode)
   } catch (error) {
-    registerError = String(error)
+    console.error('dsh-diff-review: failed to register diff-review-tail node renderer', error)
   }
-  try {
-    void fetch(`/api/dsh-diff-review/client-hello?step=after-register&error=${encodeURIComponent(registerError)}`, { keepalive: true })
-  } catch {
-    // Never let the probe break the plugin.
+
+  // Own conversation definition: one chat node per completed turn, anchored
+  // right after turn/end so it appears at the tail of that turn.
+  const conversationEvents = ctx.get('conversationEvents') as
+    | { register(definition: unknown): () => void }
+    | undefined
+  if (conversationEvents !== undefined) {
+    try {
+      const dispose = conversationEvents.register({
+        kind: TAIL_KIND,
+        target: 'chat',
+        match: (event: { type: string; data?: { turn?: unknown } }) => {
+          if (event.type === 'turn/end' && typeof event.data?.turn === 'number') {
+            return { id: String(event.data.turn), role: 'start' as const }
+          }
+          return null
+        },
+        start: (_context: unknown, match: { event: { type: string } }): { end: typeof match } => {
+          if (match.event.type !== 'turn/end') throw new Error('diff-review-tail start requires turn/end')
+          return { end: match }
+        },
+        buildViewNode: (context: {
+          key: string
+          id: string
+          state?: { end?: { event?: { seq?: number; time?: number; data?: { turn?: number } } } }
+        }) => {
+          const end = context.state?.end
+          const turn = end?.event?.data?.turn
+          if (end?.event?.seq === undefined || typeof turn !== 'number') return null
+          return {
+            key: context.key,
+            kind: TAIL_KIND,
+            id: context.id,
+            target: 'chat',
+            anchorSeq: end.event.seq + 0.5,
+            location: { kind: 'unresolved' },
+            visibility: 'visible',
+            data: { turn, seq: end.event.seq, time: end.event.time ?? 0 },
+          }
+        },
+        publication: (match: { event: { type: string } }): 'immediate' | 'none' =>
+          match.event.type === 'turn/end' ? 'immediate' : 'none',
+      })
+      ctx.effect(() => dispose, 'dsh-diff-review conversation definition')
+    } catch (error) {
+      console.error('dsh-diff-review: failed to register diff-review-tail conversation definition', error)
+    }
   }
 
   if (betterSidebar !== undefined) {

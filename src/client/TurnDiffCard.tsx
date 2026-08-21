@@ -1,23 +1,16 @@
 /**
- * TurnDiffCard — Codex-style per-turn file-change card rendered in
- * `conversation.chat.turnTail` (the completed turn's extension chain).
+ * TurnDiffCard — Codex-style per-turn file-change card.
  *
- * Layout follows the Codex commit-card pattern:
- *   header: [icon] 已编辑 N 个文件  +X −Y   [复制] [审核]
- *   list:   one row per file (name + per-file +/−), first 3 visible
- *   more:   「再显示 N 个文件」 expander
+ * Presentational component: receives a numeric turn and renders the card by
+ * fetching that turn's change summary from the host API.
  */
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { fetchTurn, shortPath, type FileChangeSummary } from './types.ts'
 
-export interface TurnTailFace {
-  openDiff: (path: string) => void
-  openReview: () => void
-}
-
-type Props = PropsRuntime<'conversation.chat.turnTail'> & InjectFace<TurnTailFace> & {
-  matched: { turn: number }
+export interface TurnDiffCardProps {
+  sessionId: string
+  turn: number
+  openReview: (fileKey?: string) => void
 }
 
 const MAX_VISIBLE = 3
@@ -40,8 +33,7 @@ function CopyIcon(): ReactElement {
   )
 }
 
-export function TurnDiffCard({ sessionId, matched, openDiff, openReview }: Props): ReactElement | null {
-  const turn = matched.turn
+export function TurnDiffCard({ sessionId, turn, openReview }: TurnDiffCardProps): ReactElement | null {
   const [files, setFiles] = useState<FileChangeSummary[] | null>(null)
   const [expanded, setExpanded] = useState(false)
 
@@ -68,7 +60,7 @@ export function TurnDiffCard({ sessionId, matched, openDiff, openReview }: Props
   const hiddenCount = files.length - visibleFiles.length
 
   const copySummary = async (): Promise<void> => {
-    const text = files.map(file => `${file.path} +${file.plus} -${file.minus}`).join('\n')
+    const text = files.map((file) => `${file.path} +${file.plus} -${file.minus}`).join('\n')
     try {
       await navigator.clipboard?.writeText(text)
     } catch {
@@ -89,15 +81,15 @@ export function TurnDiffCard({ sessionId, matched, openDiff, openReview }: Props
           <button type="button" style={ghostButtonStyle} title="复制文件改动摘要" onClick={() => void copySummary()}>
             <CopyIcon />
           </button>
-          <button type="button" style={primaryButtonStyle} onClick={openReview}>
+          <button type="button" style={primaryButtonStyle} onClick={() => openReview()}>
             审核
           </button>
         </div>
       </div>
 
       <div style={listStyle}>
-        {visibleFiles.map(file => (
-          <button key={file.path} type="button" style={fileRowStyle} title={file.path} onClick={() => openDiff(file.path)}>
+        {visibleFiles.map((file) => (
+          <button key={file.path} type="button" style={fileRowStyle} title={`在审阅视图中查看 ${file.path}`} onClick={() => openReview(`${turn}:${file.path}`)}>
             <span style={fileNameStyle}>{shortPath(file.path)}</span>
             <span style={fileStatStyle}>
               <span style={plusStyle}>+{file.plus}</span>{' '}
@@ -120,7 +112,9 @@ const cardStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   gap: 8,
-  marginTop: 10,
+  width: '100%',
+  maxWidth: 'var(--dsh-composer-card-max-width, 780px)',
+  margin: '10px auto 0',
   padding: '10px 12px 12px',
   borderRadius: 12,
   border: '1px solid var(--dsw-alias-border-l2, rgba(196, 211, 232, 0.16))',
@@ -129,7 +123,7 @@ const cardStyle: CSSProperties = {
   fontFamily: 'ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace',
   fontSize: 12,
   lineHeight: 1.5,
-  maxWidth: 620,
+  boxSizing: 'border-box',
 }
 
 const headStyle: CSSProperties = {

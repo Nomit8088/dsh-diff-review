@@ -47,15 +47,6 @@ interface SessionLike {
 const changesBySession = new Map<string, Map<number, Map<string, FileChangeSummary>>>()
 const latestTurnBySession = new Map<string, number>()
 
-/** Debug mirror of the most recent session events (capped). */
-const seenEvents: Array<{ type: string; session: string; name?: string }> = []
-
-/** Debug mirror of the most recent /turn API requests (capped). */
-const turnRequests: Array<{ session: string; turn: number; time: number }> = []
-
-/** Debug mirror of client apply probes (capped). */
-const clientHellos: Array<{ time: number; step: string; error: string; turn?: string }> = []
-
 /** Persisted change log, keyed by session id. Survives plugin reloads. */
 const STORAGE_DIR = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'diff-review', 'sessions')
 
@@ -246,8 +237,6 @@ export function apply(ctx: Context): void {
   ctx.on('session/event' as any, (session: any, event: any) => {
     const data = event?.data ?? {}
     const sessionId = sessionIdOf(session as SessionLike)
-    seenEvents.push({ type: String(event?.type ?? ''), session: sessionId, name: data?.name !== undefined ? String(data.name) : undefined })
-    if (seenEvents.length > 30) seenEvents.shift()
     trackLatestTurn(sessionId, data)
     if (event?.type === 'tool/call') {
       void handleToolCall(session as SessionLike, String(event?.type ?? ''), data)
@@ -265,35 +254,15 @@ export function apply(ctx: Context): void {
           json(res, 405, { ok: false, error: 'method-not-allowed' })
           return
         }
-        if (url.pathname === '/api/dsh-diff-review/client-hello') {
-          clientHellos.push({
-            time: Date.now(),
-            step: url.searchParams.get('step') ?? 'unknown',
-            error: url.searchParams.get('error') ?? '',
-            ...(url.searchParams.has('turn') ? { turn: url.searchParams.get('turn') ?? '' } : {}),
-          })
-          if (clientHellos.length > 20) clientHellos.shift()
-          json(res, 200, { ok: true })
-          return
-        }
         if (url.pathname === '/api/dsh-diff-review/turn') {
           const sessionId = url.searchParams.get('session') ?? ''
           const turn = Number(url.searchParams.get('turn') ?? '0')
-          turnRequests.push({ session: sessionId, turn, time: Date.now() })
-          if (turnRequests.length > 50) turnRequests.shift()
           json(res, 200, { ok: true, files: listForTurn(sessionId, turn) })
           return
         }
         if (url.pathname === '/api/dsh-diff-review/session') {
           const sessionId = url.searchParams.get('session') ?? ''
-          json(res, 200, {
-            ok: true,
-            turns: listForSession(sessionId),
-            seen: seenEvents,
-            latestTurns: Object.fromEntries(latestTurnBySession),
-            turnRequests,
-            clientHellos,
-          })
+          json(res, 200, { ok: true, turns: listForSession(sessionId) })
           return
         }
         json(res, 404, { ok: false, error: 'not-found' })
