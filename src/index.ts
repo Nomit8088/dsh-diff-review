@@ -15,7 +15,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { createTwoFilesPatch } from 'diff'
-import { readFile } from 'node:fs/promises'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -178,7 +177,7 @@ function upsert(sessionId: string, turn: number, filePath: string, change: FileC
   persistSession(sessionId)
 }
 
-async function handleToolCall(session: SessionLike | undefined | null, eventType: string, data: Record<string, any>): Promise<void> {
+function handleToolCall(session: SessionLike | undefined | null, eventType: string, data: Record<string, any>): void {
   const toolName = String(data?.name ?? data?.tool ?? '')
   if (!TRACKED_TOOLS.has(toolName)) return
   const rawArgs = data?.arguments ?? data?.args ?? data?.input ?? {}
@@ -201,7 +200,7 @@ async function handleToolCall(session: SessionLike | undefined | null, eventType
 
   let before = ''
   try {
-    before = await readFile(filePath, 'utf8')
+    before = readFileSync(filePath, 'utf8')
   } catch {
     before = '' // new file / not readable
   }
@@ -239,7 +238,7 @@ export function apply(ctx: Context): void {
     const sessionId = sessionIdOf(session as SessionLike)
     trackLatestTurn(sessionId, data)
     if (event?.type === 'tool/call') {
-      void handleToolCall(session as SessionLike, String(event?.type ?? ''), data)
+      handleToolCall(session as SessionLike, String(event?.type ?? ''), data)
     }
   })
 
